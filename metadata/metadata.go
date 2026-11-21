@@ -1003,6 +1003,10 @@ func fromBytes[T Roles](data []byte) (*Metadata[T], error) {
 	if err := checkType[T](data); err != nil {
 		return nil, err
 	}
+	// verify that the metadata declares a specification version we understand
+	if err := checkSpecVersion(data); err != nil {
+		return nil, err
+	}
 	// if all is okay, unmarshal meta to the desired Metadata[T] type
 	if err := json.Unmarshal(data, meta); err != nil {
 		return nil, err
@@ -1063,5 +1067,70 @@ func checkType[T Roles](data []byte) error {
 		return &ErrValue{Msg: fmt.Sprintf("unrecognized metadata type - %s", signedType)}
 	}
 	// all okay
+	return nil
+}
+
+// checkSpecVersion verifies that the metadata's spec_version is a version of
+// the TUF specification this implementation supports. It accepts the semver
+// form MAJOR.MINOR.PATCH and the legacy MAJOR.MINOR form. The major version
+// must match SPECIFICATION_VERSION and the minor version must not be newer
+// than the supported one unless allowNewerMinorSpecVersions is set. The patch
+// version does not change the metadata format and is not compared.
+func checkSpecVersion(data []byte) error {
+	var meta map[string]any
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return err
+	}
+	signed, ok := meta["signed"].(map[string]any)
+	if !ok {
+		return &ErrValue{Msg: "metadata 'signed' field is missing or not an object"}
+	}
+	value, ok := signed["spec_version"]
+	if !ok {
+		return &ErrIncompatibleSpecVersion{Msg: "invalid spec_version: field is missing"}
+	}
+	specVersion, ok := value.(string)
+	if !ok {
+		return &ErrIncompatibleSpecVersion{Msg: fmt.Sprintf(
+			"invalid spec_version: expected a string, got %T", value)}
+	}
+	return validateSpecVersion(specVersion)
+}
+
+// validateSpecVersion parses specVersion and reports whether it is compatible
+// with this implementation.
+func validateSpecVersion(specVersion string) error {
+	parts := strings.Split(specVersion, ".")
+	if len(parts) != 2 && len(parts) != 3 {
+		return &ErrIncompatibleSpecVersion{Msg: fmt.Sprintf(
+			"invalid spec_version %q: expected MAJOR.MINOR or MAJOR.MINOR.PATCH", specVersion)}
+	}
+	for _, part := range parts {
+		if part == "" || strings.Trim(part, "0123456789") != "" {
+			return &ErrIncompatibleSpecVersion{Msg: fmt.Sprintf(
+				"invalid spec_version %q: expected ASCII digits separated by dots", specVersion)}
+		}
+	}
+
+	supportedParts := strings.SplitN(SPECIFICATION_VERSION, ".", 3)
+	if len(supportedParts) < 2 {
+		return &ErrIncompatibleSpecVersion{Msg: fmt.Sprintf(
+			"invalid supported specification version %q", SPECIFICATION_VERSION)}
+	}
+	if parts[0] != supportedParts[0] {
+		return &ErrIncompatibleSpecVersion{Msg: fmt.Sprintf(
+			"unsupported spec_version %q: major version must be %s", specVersion, supportedParts[0])}
+	}
+
+	supportedMinor, err := strconv.ParseUint(supportedParts[1], 10, 64)
+	if err != nil {
+		return &ErrIncompatibleSpecVersion{Msg: fmt.Sprintf(
+			"invalid supported specification version %q", SPECIFICATION_VERSION)}
+	}
+	minor, err := strconv.ParseUint(parts[1], 10, 64)
+	if err != nil || (!allowNewerMinorSpecVersions && minor > supportedMinor) {
+		return &ErrIncompatibleSpecVersion{Msg: fmt.Sprintf(
+			"unsupported spec_version %q: minor version must be <= %d", specVersion, supportedMinor)}
+	}
 	return nil
 }

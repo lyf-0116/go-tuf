@@ -255,10 +255,9 @@ func FuzzHexBytes(f *testing.F) {
 	})
 }
 
-// FuzzMetadataFieldsValidation tests the type check in FromBytes. The payload
-// carries every collection a role requires, so the only thing deciding
-// whether a role accepts it is the fuzzed _type: the version and
-// spec_version are not validated on parse.
+// FuzzMetadataFieldsValidation tests the type and spec_version checks in
+// FromBytes. The payload carries every collection a role requires, so a role
+// accepts it when the fuzzed _type names it and spec_version is compatible.
 func FuzzMetadataFieldsValidation(f *testing.F) {
 	generator := helpers.NewFuzzDataGenerator(0, 0)
 
@@ -310,11 +309,16 @@ func FuzzMetadataFieldsValidation(f *testing.F) {
 			return
 		}
 
-		// Each role must accept the payload exactly when _type names it.
+		// Each role must accept the payload exactly when _type names it and
+		// its spec_version is compatible.
+		validSpecVersion := validateSpecVersion(specVersion) == nil
 		check := func(role string, err error) {
 			t.Helper()
-			if metadataType == role && err != nil {
-				t.Errorf("%s rejected a payload of its own type: %v", role, err)
+			if metadataType == role && validSpecVersion && err != nil {
+				t.Errorf("%s rejected a compatible payload of its own type: %v", role, err)
+			}
+			if metadataType == role && !validSpecVersion && err == nil {
+				t.Errorf("%s accepted incompatible spec_version %q", role, specVersion)
 			}
 			if metadataType != role && err == nil {
 				t.Errorf("%s accepted a payload of type %q", role, metadataType)

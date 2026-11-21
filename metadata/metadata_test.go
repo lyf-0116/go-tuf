@@ -205,6 +205,34 @@ func TestMetadataFromBytes(t *testing.T) {
 			wantErr:      true,
 			errorMsg:     "expected metadata type root",
 		},
+		{
+			name:         "Missing spec version",
+			metadataType: ROOT,
+			data:         invalidData["missing_spec_version"],
+			wantErr:      true,
+			errorMsg:     "invalid spec_version",
+		},
+		{
+			name:         "Malformed spec version",
+			metadataType: ROOT,
+			data:         invalidData["malformed_spec_version"],
+			wantErr:      true,
+			errorMsg:     "invalid spec_version",
+		},
+		{
+			name:         "Higher major spec version",
+			metadataType: ROOT,
+			data:         invalidData["higher_major_spec_version"],
+			wantErr:      true,
+			errorMsg:     "unsupported spec_version",
+		},
+		{
+			name:         "Newer minor spec version",
+			metadataType: ROOT,
+			data:         invalidData["newer_minor_spec_version"],
+			wantErr:      true,
+			errorMsg:     "unsupported spec_version",
+		},
 	}
 
 	for _, tt := range tests {
@@ -304,6 +332,87 @@ func TestMetadataFromFile(t *testing.T) {
 				return
 			}
 			assert.NoError(t, err)
+		})
+	}
+}
+
+func TestSpecVersionCompatibilityAllRoles(t *testing.T) {
+	tests := []struct {
+		specVersion string
+		wantErr     bool
+	}{
+		{specVersion: SPECIFICATION_VERSION},
+		{specVersion: "1.0"},
+		{specVersion: "1.0.0"},
+		{specVersion: "1.0.999"},
+		{specVersion: "1.00.031"},
+
+		{specVersion: "", wantErr: true},
+		{specVersion: "banana", wantErr: true},
+		{specVersion: "1", wantErr: true},
+		{specVersion: "1.0.0.0", wantErr: true},
+		{specVersion: "1..0", wantErr: true},
+		{specVersion: "1.0.", wantErr: true},
+		{specVersion: " 1.0.0", wantErr: true},
+		{specVersion: "1.0.0-rc1", wantErr: true},
+		{specVersion: "v1.0.0", wantErr: true},
+		{specVersion: "01.0.0", wantErr: true},
+		{specVersion: "0.9.0", wantErr: true},
+		{specVersion: "2.0.0", wantErr: true},
+		{specVersion: "1.1.0", wantErr: true},
+		{specVersion: "1.99.999", wantErr: true},
+	}
+
+	roles := []struct {
+		name string
+		meta any
+	}{
+		{name: ROOT, meta: Root(fixedExpire)},
+		{name: SNAPSHOT, meta: Snapshot(fixedExpire)},
+		{name: TARGETS, meta: Targets(fixedExpire)},
+		{name: TIMESTAMP, meta: Timestamp(fixedExpire)},
+	}
+
+	for _, tt := range tests {
+		t.Run(strconv.Quote(tt.specVersion), func(t *testing.T) {
+			for _, role := range roles {
+				t.Run(role.name, func(t *testing.T) {
+					data, err := json.Marshal(role.meta)
+					assert.NoError(t, err)
+
+					var decoded map[string]any
+					assert.NoError(t, json.Unmarshal(data, &decoded))
+					signed := decoded["signed"].(map[string]any)
+					if tt.specVersion == "" {
+						delete(signed, "spec_version")
+					} else {
+						signed["spec_version"] = tt.specVersion
+					}
+					data, err = json.Marshal(decoded)
+					assert.NoError(t, err)
+
+					switch role.name {
+					case ROOT:
+						_, err = Root().FromBytes(data)
+					case SNAPSHOT:
+						_, err = Snapshot().FromBytes(data)
+					case TARGETS:
+						_, err = Targets().FromBytes(data)
+					case TIMESTAMP:
+						_, err = Timestamp().FromBytes(data)
+					}
+
+					if !tt.wantErr {
+						assert.NoError(t, err)
+						return
+					}
+					assert.ErrorIs(t, err, &ErrIncompatibleSpecVersion{})
+					assert.ErrorIs(t, err, &ErrUnsupportedSpecVersion{})
+					assert.ErrorIs(t, err, &ErrRepository{})
+					assert.NotErrorIs(t, err, &ErrUnsignedMetadata{})
+					assert.ErrorContains(t, err, "spec_version")
+				})
+			}
 		})
 	}
 }
@@ -2943,7 +3052,7 @@ func TestFromBytesRejectsNullMapValues(t *testing.T) {
 	}{
 		{
 			name:  "root key",
-			input: `{"signed":{"_type":"root","keys":{"keyid":null},"roles":{}}}`,
+			input: `{"signed":{"_type":"root","spec_version":"1.0.31","keys":{"keyid":null},"roles":{}}}`,
 			parse: func(data []byte) error {
 				_, err := Root().FromBytes(data)
 				return err
@@ -2952,7 +3061,7 @@ func TestFromBytesRejectsNullMapValues(t *testing.T) {
 		},
 		{
 			name:  "root keys map",
-			input: `{"signed":{"_type":"root","keys":null,"roles":{}}}`,
+			input: `{"signed":{"_type":"root","spec_version":"1.0.31","keys":null,"roles":{}}}`,
 			parse: func(data []byte) error {
 				_, err := Root().FromBytes(data)
 				return err
@@ -2961,7 +3070,7 @@ func TestFromBytesRejectsNullMapValues(t *testing.T) {
 		},
 		{
 			name:  "root role",
-			input: `{"signed":{"_type":"root","keys":{},"roles":{"root":null}}}`,
+			input: `{"signed":{"_type":"root","spec_version":"1.0.31","keys":{},"roles":{"root":null}}}`,
 			parse: func(data []byte) error {
 				_, err := Root().FromBytes(data)
 				return err
@@ -2970,7 +3079,7 @@ func TestFromBytesRejectsNullMapValues(t *testing.T) {
 		},
 		{
 			name:  "snapshot meta",
-			input: `{"signed":{"_type":"snapshot","meta":{"targets.json":null}}}`,
+			input: `{"signed":{"_type":"snapshot","spec_version":"1.0.31","meta":{"targets.json":null}}}`,
 			parse: func(data []byte) error {
 				_, err := Snapshot().FromBytes(data)
 				return err
@@ -2979,7 +3088,7 @@ func TestFromBytesRejectsNullMapValues(t *testing.T) {
 		},
 		{
 			name:  "timestamp meta",
-			input: `{"signed":{"_type":"timestamp","meta":{"snapshot.json":null}}}`,
+			input: `{"signed":{"_type":"timestamp","spec_version":"1.0.31","meta":{"snapshot.json":null}}}`,
 			parse: func(data []byte) error {
 				_, err := Timestamp().FromBytes(data)
 				return err
@@ -2988,7 +3097,7 @@ func TestFromBytesRejectsNullMapValues(t *testing.T) {
 		},
 		{
 			name:  "timestamp missing snapshot meta",
-			input: `{"signed":{"_type":"timestamp","meta":{}}}`,
+			input: `{"signed":{"_type":"timestamp","spec_version":"1.0.31","meta":{}}}`,
 			parse: func(data []byte) error {
 				_, err := Timestamp().FromBytes(data)
 				return err
@@ -2997,7 +3106,7 @@ func TestFromBytesRejectsNullMapValues(t *testing.T) {
 		},
 		{
 			name:  "target file",
-			input: `{"signed":{"_type":"targets","targets":{"file.txt":null}}}`,
+			input: `{"signed":{"_type":"targets","spec_version":"1.0.31","targets":{"file.txt":null}}}`,
 			parse: func(data []byte) error {
 				_, err := Targets().FromBytes(data)
 				return err
@@ -3006,7 +3115,7 @@ func TestFromBytesRejectsNullMapValues(t *testing.T) {
 		},
 		{
 			name:  "targets map",
-			input: `{"signed":{"_type":"targets","targets":null}}`,
+			input: `{"signed":{"_type":"targets","spec_version":"1.0.31","targets":null}}`,
 			parse: func(data []byte) error {
 				_, err := Targets().FromBytes(data)
 				return err
@@ -3015,7 +3124,7 @@ func TestFromBytesRejectsNullMapValues(t *testing.T) {
 		},
 		{
 			name:  "delegation key",
-			input: `{"signed":{"_type":"targets","targets":{},"delegations":{"keys":{"keyid":null}}}}`,
+			input: `{"signed":{"_type":"targets","spec_version":"1.0.31","targets":{},"delegations":{"keys":{"keyid":null}}}}`,
 			parse: func(data []byte) error {
 				_, err := Targets().FromBytes(data)
 				return err
@@ -3033,7 +3142,7 @@ func TestFromBytesRejectsNullMapValues(t *testing.T) {
 
 func TestFromBytesMatchesFieldNamesExactly(t *testing.T) {
 	// A name that differs from a known field only by case is an unrecognized field.
-	const signed = `{"_type":"root","version":1,"Version":"x","keys":{},` +
+	const signed = `{"_type":"root","spec_version":"1.0.31","version":1,"Version":"x","keys":{},` +
 		`"roles":{"root":{"keyids":["a"],"threshold":1,"KeyIDs":["b"]}}}`
 	const other = `{"_type":"root","version":2,"keys":{},"roles":{}}`
 	const longS = "\u017f"

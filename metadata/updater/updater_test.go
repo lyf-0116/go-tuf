@@ -18,6 +18,7 @@
 package updater
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -55,6 +56,33 @@ func assertCachedMetadata(t *testing.T, repo *simulator.TestRepository, rootVers
 		}
 		repo.AssertContentEquals(role, &version)
 	}
+}
+
+func TestRefreshReplacesCachedMetadataWithIncompatibleSpecVersion(t *testing.T) {
+	repo := simulator.NewTestRepository(t)
+	defer repo.Cleanup()
+
+	_, err := createAndRefresh(t, repo)
+	assert.NoError(t, err)
+
+	// Make the cached timestamp declare an unsupported protocol version. It
+	// now fails parsing before signature verification, so re-signing the
+	// modified payload is not needed.
+	timestampPath := filepath.Join(repo.MetadataDir, metadata.TIMESTAMP+".json")
+	data, err := os.ReadFile(timestampPath)
+	assert.NoError(t, err)
+	var decoded map[string]any
+	assert.NoError(t, json.Unmarshal(data, &decoded))
+	decoded["signed"].(map[string]any)["spec_version"] = "2.0.0"
+	data, err = json.Marshal(decoded)
+	assert.NoError(t, err)
+	assert.NoError(t, os.WriteFile(timestampPath, data, 0644))
+
+	// The incompatible cache entry must be dropped and the valid remote
+	// timestamp fetched instead of failing the whole refresh.
+	_, err = createAndRefresh(t, repo)
+	assert.NoError(t, err)
+	repo.AssertVersionEquals(metadata.TIMESTAMP, 1)
 }
 
 // TestRootUpdatesTable tests root metadata update scenarios using table-driven tests

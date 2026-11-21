@@ -30,6 +30,14 @@ type Roles interface {
 // Define version of the TUF specification
 const (
 	SPECIFICATION_VERSION = "1.0.36"
+
+	// allowNewerMinorSpecVersions is the explicit policy for metadata that
+	// declares a minor version newer than SPECIFICATION_VERSION. Newer minor
+	// versions may add semantics this implementation does not understand, so
+	// they are rejected by default. This blocks a repository-first rollout:
+	// upgrade every client before publishing metadata with a newer minor
+	// version. Flip this only as a deliberate compatibility decision.
+	allowNewerMinorSpecVersions = false
 )
 
 // Define top level role names

@@ -158,12 +158,16 @@ func MustUnmarshal[T any](t *testing.T, data []byte) T {
 // kinds of invalid or malformed TUF metadata. Useful for error-path tests.
 func CreateInvalidJSON() map[string][]byte {
 	return map[string][]byte{
-		"empty":            []byte(""),
-		"invalid_json":     []byte("{invalid json}"),
-		"missing_signed":   []byte(`{"signatures": []}`),
-		"wrong_type":       []byte(`{"signed": {"_type": "wrong"}, "signatures": []}`),
-		"missing_version":  []byte(`{"signed": {"_type": "root"}, "signatures": []}`),
-		"negative_version": []byte(`{"signed": {"_type": "root", "version": -1}, "signatures": []}`),
+		"empty":                     []byte(""),
+		"invalid_json":              []byte("{invalid json}"),
+		"missing_signed":            []byte(`{"signatures": []}`),
+		"wrong_type":                []byte(`{"signed": {"_type": "wrong"}, "signatures": []}`),
+		"missing_version":           []byte(`{"signed": {"_type": "root", "spec_version": "1.0.31"}, "signatures": []}`),
+		"negative_version":          []byte(`{"signed": {"_type": "root", "spec_version": "1.0.31", "version": -1}, "signatures": []}`),
+		"missing_spec_version":      []byte(`{"signed": {"_type": "root", "version": 1}, "signatures": []}`),
+		"malformed_spec_version":    []byte(`{"signed": {"_type": "root", "spec_version": "not-a-version", "version": 1}, "signatures": []}`),
+		"higher_major_spec_version": []byte(`{"signed": {"_type": "root", "spec_version": "2.0.0", "version": 1}, "signatures": []}`),
+		"newer_minor_spec_version":  []byte(`{"signed": {"_type": "root", "spec_version": "1.1.0", "version": 1}, "signatures": []}`),
 	}
 }
 

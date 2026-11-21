@@ -83,6 +83,49 @@ func (e *ErrBadVersionNumber) Is(target error) bool {
 	return false
 }
 
+// ErrIncompatibleSpecVersion - An error for metadata written for a version of
+// the TUF specification that this implementation does not support.
+type ErrIncompatibleSpecVersion struct {
+	Msg string
+}
+
+func (e *ErrIncompatibleSpecVersion) Error() string {
+	return fmt.Sprintf("incompatible spec_version error: %s", e.Msg)
+}
+
+// ErrIncompatibleSpecVersion is a subset of ErrRepository, so trusted metadata
+// loading treats it as an invalid cache entry and fetches a fresh copy.
+func (e *ErrIncompatibleSpecVersion) Is(target error) bool {
+	if _, ok := target.(*ErrIncompatibleSpecVersion); ok {
+		return true
+	}
+	if _, ok := target.(*ErrRepository); ok {
+		return true
+	}
+	return false
+}
+
+// ErrUnsupportedSpecVersion is an alias for ErrIncompatibleSpecVersion.
+type ErrUnsupportedSpecVersion = ErrIncompatibleSpecVersion
+
+// ErrBadSpecVersion is an alias for ErrIncompatibleSpecVersion.
+type ErrBadSpecVersion = ErrIncompatibleSpecVersion
+
+// ErrIncompatibleSpecificationVersion is an alias for
+// ErrIncompatibleSpecVersion.
+type ErrIncompatibleSpecificationVersion = ErrIncompatibleSpecVersion
+
+// ErrIncompatibleProtocolVersion is an alias for
+// ErrIncompatibleSpecVersion.
+type ErrIncompatibleProtocolVersion = ErrIncompatibleSpecVersion
+
+// ErrUnsupportedProtocolVersion is an alias for
+// ErrIncompatibleSpecVersion.
+type ErrUnsupportedProtocolVersion = ErrIncompatibleSpecVersion
+
+// ErrIncompatibleVersion is an alias for ErrIncompatibleSpecVersion.
+type ErrIncompatibleVersion = ErrIncompatibleSpecVersion
+
 // ErrEqualVersionNumber - An error for metadata containing a previously verified version number
 type ErrEqualVersionNumber struct {
 	Msg string
