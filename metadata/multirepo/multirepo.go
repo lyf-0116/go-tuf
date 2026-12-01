@@ -100,6 +100,11 @@ type targetMatch struct {
 	repositories []string
 }
 
+type votingRepository struct {
+	name   string
+	client *updater.Updater
+}
+
 // NewConfig returns configuration for a multi-repo TUF client
 func NewConfig(repoMap []byte, roots map[string][]byte) (*MultiRepoConfig, error) {
 	// error if we don't have the necessary arguments. Wrap only the
@@ -324,15 +329,17 @@ func (client *MultiRepoClient) searchTargetInfo(targetPath string, skip map[stri
 				return nil, nil, err
 			} else {
 				if patternMatched {
-					// if there's a pattern match, loop through all of the repositories listed for that mapping
-					// and see if we can find a consensus among them to cover the threshold for that mapping
+					// Freeze the repositories and clients that may vote for
+					// this matching path before contacting any repository.
+					// Repositories or clients registered lazily while the
+					// query is in progress do not join this vote.
+					votingRepositories := freezeVotingRepositories(eachMap, client.TUFClients, skip)
+
 					var matchedTargetGroups []targetMatch
-					for _, repoName := range eachMap.Repositories {
-						if skip[repoName] {
-							continue
-						}
+					for _, voter := range votingRepositories {
+						repoName := voter.name
 						// get target info from that repository
-						newTargetInfo, err := client.TUFClients[repoName].GetTargetInfo(targetPath)
+						newTargetInfo, err := voter.client.GetTargetInfo(targetPath)
 						if err != nil {
 							// failed to get target info for the given target
 							// there's probably no such target
@@ -405,6 +412,27 @@ func (client *MultiRepoClient) searchTargetInfo(targetPath string, skip map[stri
 	}
 	// looped through all mappings and there was nothing, not even a terminating one
 	return nil, nil, fmt.Errorf("target info not found")
+}
+
+// freezeVotingRepositories returns the ordered, eligible voters for a mapping
+// at the start of a path lookup. The returned slice owns its entries, so later
+// changes to the mapping or client registry cannot add or remove voters.
+func freezeVotingRepositories(mapping *Mapping, clients map[string]*updater.Updater, skip map[string]bool) []votingRepository {
+	votingRepositories := make([]votingRepository, 0, len(mapping.Repositories))
+	for _, repoName := range mapping.Repositories {
+		if skip[repoName] {
+			continue
+		}
+		repoClient := clients[repoName]
+		if repoClient == nil {
+			continue
+		}
+		votingRepositories = append(votingRepositories, votingRepository{
+			name:   repoName,
+			client: repoClient,
+		})
+	}
+	return votingRepositories
 }
 
 // DownloadTarget downloads the target file specified by targetFile
@@ -488,11 +516,20 @@ func validateRepoMap(repoMap *MultiRepoMapType) error {
 		}
 	}
 
-	// every repository named in a mapping must have a corresponding TUF client,
-	// otherwise GetTargetInfo would dereference a nil client during target lookup
+	// every mapping must define at least one path and a threshold that can
+	// be satisfied by the repositories assigned to that mapping. Every
+	// repository named in a mapping must also have a corresponding TUF client,
+	// otherwise GetTargetInfo would skip it or dereference a nil client.
 	for i, eachMap := range repoMap.Mapping {
 		if eachMap == nil {
 			return fmt.Errorf("mapping at index %d is null", i)
+		}
+		if len(eachMap.Paths) == 0 {
+			return fmt.Errorf("mapping at index %d: paths must not be empty", i)
+		}
+		repositoryCount := len(eachMap.Repositories)
+		if eachMap.Threshold < 1 || eachMap.Threshold > repositoryCount {
+			return fmt.Errorf("mapping at index %d: threshold must be between 1 and %d, got %d", i, repositoryCount, eachMap.Threshold)
 		}
 		for _, repoName := range eachMap.Repositories {
 			if _, ok := repoMap.Repositories[repoName]; !ok {

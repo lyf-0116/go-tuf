@@ -982,20 +982,20 @@ func (signed *TargetsType) RevokeKey(keyID string, role string) error {
 	return &ErrValue{Msg: fmt.Sprintf("delegated role %s doesn't exist", role)}
 }
 
-// Equal checks whether one hash set equals another
+// Equal checks whether two hash sets contain exactly the same algorithms and
+// hash values. A shared algorithm with a matching value is not enough when
+// either side announces additional algorithms.
 func (source Hashes) Equal(expected Hashes) bool {
-	hashChecked := false
-	for typ, hash := range expected {
-		if h, ok := source[typ]; ok {
-			// hash type match found
-			hashChecked = true
-			if !hmac.Equal(h, hash) {
-				// hash values don't match
-				return false
-			}
+	if len(source) != len(expected) {
+		return false
+	}
+	for algorithm, sourceHash := range source {
+		expectedHash, ok := expected[algorithm]
+		if !ok || !hmac.Equal(sourceHash, expectedHash) {
+			return false
 		}
 	}
-	return hashChecked
+	return true
 }
 
 // verifyLength verifies if the passed data has the corresponding length
